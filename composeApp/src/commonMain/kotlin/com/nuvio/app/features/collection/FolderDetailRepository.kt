@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,7 @@ import nuvio.composeapp.generated.resources.collections_folder_addon_not_found
 import nuvio.composeapp.generated.resources.collections_folder_trakt_movie_list
 import nuvio.composeapp.generated.resources.collections_folder_trakt_series_list
 import nuvio.composeapp.generated.resources.collections_tab_all
+import nuvio.composeapp.generated.resources.home_catalog_default_title
 import org.jetbrains.compose.resources.getString
 
 data class FolderTab(
@@ -100,12 +102,15 @@ object FolderDetailRepository {
     private val loadJobs = mutableMapOf<Int, Job>()
     private var activeCollectionId: String? = null
     private var activeFolderId: String? = null
+    private var activeShowCatalogType: Boolean? = null
 
     fun initialize(collectionId: String, folderId: String) {
         val current = _uiState.value
+        val showCatalogType = HomeCatalogSettingsRepository.snapshot().showCatalogType
         if (
             activeCollectionId == collectionId &&
             activeFolderId == folderId &&
+            activeShowCatalogType == showCatalogType &&
             current.folder?.id == folderId &&
             current.tabs.isNotEmpty()
         ) {
@@ -115,6 +120,7 @@ object FolderDetailRepository {
         clear()
         activeCollectionId = collectionId
         activeFolderId = folderId
+        activeShowCatalogType = showCatalogType
 
         val collection = CollectionRepository.getCollection(collectionId)
         if (collection == null) {
@@ -191,12 +197,18 @@ object FolderDetailRepository {
                     val resolvedCatalog = addons.findCollectionCatalog(catalogSource)
                     val addon = resolvedCatalog?.addon
                     val catalog = resolvedCatalog?.catalog
-                    val label = catalog?.name ?: catalogSource.catalogId
                     val typeLabel = localizedMediaTypeLabel(catalogSource.type)
-                    val genreSuffix = if (catalogSource.genre != null) " · ${catalogSource.genre}" else ""
                     add(
                         FolderTab(
-                            label = "$label ($typeLabel)$genreSuffix",
+                            label = folderCatalogTabLabel(
+                                catalogName = catalog?.name ?: catalogSource.catalogId,
+                                typeLabel = typeLabel,
+                                genre = catalogSource.genre,
+                                showCatalogType = showCatalogType,
+                                withType = { name, type ->
+                                    runBlocking { getString(Res.string.home_catalog_default_title, name, type) }
+                                },
+                            ),
                             typeLabel = typeLabel,
                             source = source,
                             sourceKey = source.catalogRouteKey(),
@@ -257,6 +269,7 @@ object FolderDetailRepository {
         loadJobs.clear()
         activeCollectionId = null
         activeFolderId = null
+        activeShowCatalogType = null
         _uiState.value = FolderDetailUiState()
     }
 
@@ -347,6 +360,8 @@ object FolderDetailRepository {
                     repo.ensureLoaded()
                     repo.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.COLLECTIONS)
                 }
+                // A cancelled load must not touch the tabs, which can belong to another folder by now.
+                ensureActive()
                 updateTab(index) { tab ->
                     val mergedItems = if (reset) {
                         page.items
@@ -374,12 +389,14 @@ object FolderDetailRepository {
                 }
                 rebuildAllTab()
             }.onFailure { error ->
+                ensureActive()
                 log.e(error) { "Failed to load source ${currentTab.catalogId}" }
                 updateTab(index) { tab ->
                     tab.copy(
                         isLoading = false,
                         isLoadingMore = false,
-                        nextSkip = if (reset) null else tab.nextSkip,
+                        // Keeping the page would make the grid request it again at once, without end.
+                        nextSkip = null,
                         error = error.message,
                     )
                 }
@@ -389,10 +406,12 @@ object FolderDetailRepository {
         loadJobs[index] = job
     }
 
-    private fun rebuildAllTab() {
-        val current = _uiState.value
-        if (!current.showAllTab) return
-        val sourceTabs = current.tabs.filter { !it.isAllTab }
+    // Several sources can finish at once, so this must not write back tabs it read earlier.
+    private fun rebuildAllTab() = _uiState.update { it.withRebuiltAllTab() }
+
+    private fun FolderDetailUiState.withRebuiltAllTab(): FolderDetailUiState {
+        if (!showAllTab) return this
+        val sourceTabs = tabs.filter { !it.isAllTab }
 
         // Round-robin merge
         val merged = mutableListOf<MetaPreview>()
@@ -412,7 +431,7 @@ object FolderDetailRepository {
             }
         }
 
-        val updatedTabs = current.tabs.toMutableList()
+        val updatedTabs = tabs.toMutableList()
         val allTabIndex = updatedTabs.indexOfFirst { it.isAllTab }
         if (allTabIndex >= 0) {
             val hasInitialLoads = sourceTabs.any { it.isLoading }
@@ -425,7 +444,7 @@ object FolderDetailRepository {
                 error = errorMessage.takeIf { merged.isEmpty() },
             )
         }
-        _uiState.value = current.copy(tabs = updatedTabs)
+        return copy(tabs = updatedTabs)
     }
 
     fun getCatalogSectionsForRows(): List<HomeCatalogSection> {
@@ -497,3 +516,19 @@ private fun traktCatalogId(source: CollectionSource): String =
         TraktListSort.normalize(source.sortBy),
         TraktSortHow.normalize(source.sortHow),
     ).joinToString("_")
+
+/**
+ * A folder tab's label: the catalog name and its genre, followed by the type when "Show catalog
+ * type" is on. [withType] formats it like a home row title ("Popular · Drama - Movies"), as NuvioTV
+ * does in folders.
+ */
+internal fun folderCatalogTabLabel(
+    catalogName: String,
+    typeLabel: String,
+    genre: String?,
+    showCatalogType: Boolean,
+    withType: (name: String, type: String) -> String,
+): String {
+    val name = if (genre != null) "$catalogName · $genre" else catalogName
+    return if (showCatalogType && typeLabel.isNotBlank()) withType(name, typeLabel) else name
+}

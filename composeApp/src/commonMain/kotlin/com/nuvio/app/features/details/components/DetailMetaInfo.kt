@@ -14,6 +14,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +54,7 @@ import com.nuvio.app.features.mdblist.MdbListMetadataService.PROVIDER_TMDB
 import com.nuvio.app.features.mdblist.MdbListMetadataService.PROVIDER_TOMATOES
 import com.nuvio.app.features.mdblist.MdbListMetadataService.PROVIDER_TRAKT
 import com.nuvio.app.features.mdblist.RottenTomatoesStatus
+import com.nuvio.app.features.mdblist.orderRatingsForDisplay
 import com.nuvio.app.features.mdblist.rottenTomatoesStatus
 import nuvio.composeapp.generated.resources.*
 import nuvio.composeapp.generated.resources.rating_audience_score
@@ -58,7 +62,7 @@ import nuvio.composeapp.generated.resources.rating_imdb
 import nuvio.composeapp.generated.resources.rating_letterboxd
 import nuvio.composeapp.generated.resources.rating_metacritic
 import nuvio.composeapp.generated.resources.rating_rotten_tomatoes
-import nuvio.composeapp.generated.resources.rating_tmdb
+import nuvio.composeapp.generated.resources.rating_tmdb_small
 import nuvio.composeapp.generated.resources.rating_trakt
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.getString
@@ -75,6 +79,7 @@ fun DetailMetaInfo(
     horizontalScrollPadding: Dp = 0.dp,
     showOverallRatings: Boolean = true,
     isMdbListActive: Boolean = false,
+    ratingOrder: List<String> = emptyList(),
 ) {
     Column(
         modifier = modifier
@@ -87,15 +92,21 @@ fun DetailMetaInfo(
         val ageBadge = meta.ageRating?.trim()?.takeIf { it.isNotBlank() }
         val validImdbRating = meta.imdbRating
             ?.takeIf { showOverallRatings && !isMdbListActive }
-            ?.takeIf { raw -> raw.toDoubleOrNull()?.let { it > 0.0 } == true }
+            ?.toDoubleOrNull()
+            ?.takeIf { it > 0.0 }
+            ?.let(::formatOneDecimal)
+        val ratingMedia = remember(meta) { meta.ratingReference() }
+        val ratingState by rememberRatingState(ratingMedia)
         val hasMetaRow = releaseLine != null ||
             runtimeText != null ||
             ageBadge != null ||
-            validImdbRating != null
+            validImdbRating != null ||
+            ratingState.isAvailable
         if (hasMetaRow) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 releaseLine?.let { line ->
                     Text(
@@ -133,6 +144,13 @@ fun DetailMetaInfo(
                         )
                     }
                 }
+                if (ratingState.isAvailable) {
+                    DetailRating(
+                        media = ratingMedia,
+                        title = meta.name,
+                        state = ratingState,
+                    )
+                }
             }
         }
 
@@ -144,6 +162,7 @@ fun DetailMetaInfo(
             DetailRatingsRow(
                 ratings = meta.externalRatings,
                 horizontalScrollPadding = horizontalScrollPadding,
+                ratingOrder = ratingOrder,
             )
         }
 
@@ -176,9 +195,11 @@ internal fun DetailRatingsRow(
     ratings: List<MetaExternalRating>,
     modifier: Modifier = Modifier,
     horizontalScrollPadding: Dp = 0.dp,
+    ratingOrder: List<String> = emptyList(),
 ) {
     RatingsRow(
         ratings = ratings,
+        order = ratingOrder,
         modifier = modifier
             .nuvioHorizontalScrollBleed(horizontalScrollPadding)
             .fillMaxWidth()
@@ -192,12 +213,16 @@ internal fun RatingsRow(
     ratings: List<MetaExternalRating>,
     modifier: Modifier = Modifier,
     maxItems: Int = Int.MAX_VALUE,
+    order: List<String> = emptyList(),
 ) {
-    val orderedRatings = remember(ratings, maxItems) {
-        val bySource = ratings.associateBy { it.source }
-        ratingVisuals.mapNotNull { visuals ->
-            bySource[visuals.source]?.let { rating -> visuals to rating }
-        }.take(maxItems)
+    val orderedRatings = remember(ratings, order, maxItems) {
+        orderRatingsForDisplay(
+            ratings = ratings,
+            order = order,
+            maxItems = maxItems,
+        ).mapNotNull { rating ->
+            ratingVisualsBySource[rating.source]?.let { visuals -> visuals to rating }
+        }
     }
 
     if (orderedRatings.isEmpty()) return
@@ -286,11 +311,8 @@ internal fun DetailHeroMetaBadge(
     val borderColor = contentColor.copy(alpha = 0.55f)
     Row(
         modifier = Modifier
-            .border(
-                border = BorderStroke(1.dp, borderColor),
-                shape = RoundedCornerShape(6.dp),
-            )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .border(BorderStroke(1.dp, borderColor), MetaBadgeShape)
+            .padding(MetaBadgePadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -306,6 +328,9 @@ internal fun DetailHeroMetaBadge(
         }
     }
 }
+
+internal val MetaBadgeShape = RoundedCornerShape(6.dp)
+internal val MetaBadgePadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
 
 @Composable
 private fun MetaBadgeText(
@@ -355,7 +380,7 @@ private val ratingVisuals = listOf(
     RatingVisuals(
         source = PROVIDER_TMDB,
         displayName = "TMDB",
-        logo = Res.drawable.rating_tmdb,
+        logo = Res.drawable.rating_tmdb_small,
         logoWidth = 16.dp,
         valueColor = Color(0xFF01B4E4),
         format = ::formatWhole,
@@ -410,7 +435,11 @@ private val ratingVisuals = listOf(
     ),
 )
 
-private fun formatOneDecimal(value: Double): String {
+private val ratingVisualsBySource by lazy {
+    ratingVisuals.associateBy { it.source }
+}
+
+internal fun formatOneDecimal(value: Double): String {
     val rounded = (value * 10.0).roundToInt()
     val whole = rounded / 10
     val decimal = (rounded % 10).absoluteValue
