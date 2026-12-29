@@ -1673,6 +1673,7 @@ private class NuvioLibmpvView(
                         language = track.language,
                         isSelected = track.isSelected,
                         isForced = track.isForced,
+                        isSsaAss = track.isSsaAss,
                     )
                 }
 
@@ -1876,6 +1877,8 @@ private class NuvioLibmpvView(
                         trackId = id.toString(),
                         hasForcedSelectionFlag = node.nodeBoolean("forced") ?: false,
                     ),
+                    isSsaAss = node.nodeString("codec").isSsaAssCodec() ||
+                        node.nodeString("external-filename")?.isSsaAssSubtitleUrl() == true,
                 )
             }
     }
@@ -1887,7 +1890,16 @@ private data class LibmpvTrack(
     val language: String?,
     val isSelected: Boolean,
     val isForced: Boolean,
+    val isSsaAss: Boolean = false,
 )
+
+private fun String?.isSsaAssCodec(): Boolean {
+    val normalized = this?.trim()?.lowercase() ?: return false
+    return normalized == "ass" || normalized == "ssa" || normalized == MimeTypes.TEXT_SSA
+}
+
+private fun Format.isSsaAssFormat(): Boolean =
+    sampleMimeType == MimeTypes.TEXT_SSA || codecs.isSsaAssCodec()
 
 private fun libmpvCacheBytes(): Int =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 * 1024 * 1024 else 32 * 1024 * 1024
@@ -2284,6 +2296,7 @@ private fun ExoPlayer.extractSubtitleTracks(context: Context): List<SubtitleTrac
                     trackId = format.id,
                     hasForcedSelectionFlag = hasForcedSelectionFlag,
                 ),
+                isSsaAss = format.isSsaAssFormat(),
             )
         )
         idx++

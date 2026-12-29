@@ -205,6 +205,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
         )
     }
     val primaryTarget = preferredSubtitleTargets.firstOrNull()
+    val preferAssSubtitles = subtitleStyle.preferAssSubtitles
 
     if (preferredSubtitleSelectionApplied) {
         val currentSelectedLang = when {
@@ -216,7 +217,17 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             SubtitleLanguageMatching.matchesLanguageCode(currentSelectedLang, primaryTarget)
         val hasBetterAddonMatch = !isPrimarySatisfied && primaryTarget != null &&
             addonSubtitles.any { SubtitleLanguageMatching.matchesLanguageCode(it.language, primaryTarget) }
-        if (!hasBetterAddonMatch) return
+        val currentIsAss = selectedAddonSubtitle?.isSsaAss
+            ?: subtitleTracks.firstOrNull { it.index == selectedSubtitleIndex }?.isSsaAss
+            ?: false
+        val hasBetterAssMatch = preferAssSubtitles && isPrimarySatisfied && primaryTarget != null && !currentIsAss &&
+            (addonSubtitles.any { subtitle ->
+                subtitle.isSsaAss &&
+                    SubtitleLanguageMatching.matchesLanguageCode(subtitle.language, primaryTarget)
+            } || subtitleTracks.any { track ->
+                track.isSsaAss && subtitleTrackMatchesLanguage(track, primaryTarget)
+            })
+        if (!hasBetterAddonMatch && !hasBetterAssMatch) return
     }
 
     val selectedAudioTrack = audioTracks.firstOrNull { track -> track.index == selectedAudioIndex }
@@ -242,6 +253,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
         targets = selectionPlan.targets,
         mode = selectionPlan.mode,
         selectedAudioTrack = selectedAudioTrack,
+        preferAssSubtitles = preferAssSubtitles,
     )
     if (internalIndex >= 0 && hasScannedTextTracksOnce) {
         val matchedTrack = subtitleTracks[internalIndex]
@@ -258,8 +270,13 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
         if (matchedTargetPosition > 0 && isLoadingAddonSubtitles) {
             return
         }
+        if (preferAssSubtitles && matchedTargetPosition == 0 && !matchedTrack.isSsaAss && isLoadingAddonSubtitles) {
+            // An ASS addon subtitle for the primary target may still be on its way;
+            // wait like the secondary-match case above instead of locking in this track.
+            return
+        }
         if (matchedTargetPosition > 0 && !isLoadingAddonSubtitles) {
-            val primaryAddonMatch = addonSubtitles.firstOrNull { subtitle ->
+            val primaryAddonMatch = addonSubtitles.firstPreferredAddonMatch(preferAssSubtitles) { subtitle ->
                 SubtitleLanguageMatching.matchesLanguageCode(subtitle.language, selectionPlan.targets.first())
             }
             if (primaryAddonMatch != null) {
@@ -269,6 +286,30 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
                 useCustomSubtitles = true
                 if (!maybeAutoSyncPreferredSubtitleAtStart(primaryAddonMatch)) { // AutoSync hook
                     playerController?.setSubtitleUri(primaryAddonMatch.url)
+                }
+                return
+            }
+        }
+        if (preferAssSubtitles && matchedTargetPosition == 0 && !matchedTrack.isSsaAss &&
+            !isLoadingAddonSubtitles
+        ) {
+            val assAddonMatch = addonSubtitles.firstPreferredAddonMatch(preferAssSubtitles) { subtitle ->
+                subtitle.isSsaAss &&
+                    SubtitleLanguageMatching.matchesLanguageCode(subtitle.language, selectionPlan.targets.first()) &&
+                    if (selectionPlan.mode == SubtitleAutoSelectionMode.FORCED_ONLY) {
+                        addonSubtitleIsForced(subtitle) && selectedAudioTrack != null &&
+                            addonSubtitleMatchesSelectedAudioLanguage(subtitle, selectedAudioTrack)
+                    } else {
+                        !subtitleStyle.useForcedSubtitles || !addonSubtitleIsForced(subtitle)
+                    }
+            }
+            if (assAddonMatch != null) {
+                preferredSubtitleSelectionApplied = true
+                selectedAddonSubtitleId = assAddonMatch.selectionKey
+                selectedSubtitleIndex = -1
+                useCustomSubtitles = true
+                if (!maybeAutoSyncPreferredSubtitleAtStart(assAddonMatch)) { // AutoSync hook
+                    playerController?.setSubtitleUri(assAddonMatch.url)
                 }
                 return
             }
@@ -298,7 +339,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             return
         }
         val forcedAddonMatch = if (selectedAudioTrack != null) {
-            addonSubtitles.firstOrNull { subtitle ->
+            addonSubtitles.firstPreferredAddonMatch(preferAssSubtitles) { subtitle ->
                 addonSubtitleIsForced(subtitle) &&
                     addonSubtitleMatchesLanguage(subtitle, requiredForcedTarget) &&
                     addonSubtitleMatchesSelectedAudioLanguage(subtitle, selectedAudioTrack)
@@ -329,7 +370,17 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             selectedAddon.language,
             selectionPlan.targets.first(),
         )
-        if (selectedMatchesPrimary) {
+        val hasBetterAssAddon = preferAssSubtitles && !selectedAddon.isSsaAss &&
+            addonSubtitles.any { subtitle ->
+                subtitle.isSsaAss &&
+                    subtitle.selectionKey != selectedAddon.selectionKey &&
+                    (!subtitleStyle.useForcedSubtitles || !addonSubtitleIsForced(subtitle)) &&
+                    SubtitleLanguageMatching.matchesLanguageCode(
+                        subtitle.language,
+                        selectionPlan.targets.first(),
+                    )
+            }
+        if (selectedMatchesPrimary && !hasBetterAssAddon) {
             preferredSubtitleSelectionApplied = true
             maybeAutoSyncPreferredSubtitleAtStart(selectedAddon) // AutoSync hook
             return
@@ -340,7 +391,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
     if (playbackSnapshot.isLoading) return
 
     val addonMatch = selectionPlan.targets.firstNotNullOfOrNull { target ->
-        addonSubtitles.firstOrNull { subtitle ->
+        addonSubtitles.firstPreferredAddonMatch(preferAssSubtitles) { subtitle ->
             (!subtitleStyle.useForcedSubtitles || !addonSubtitleIsForced(subtitle)) &&
                 SubtitleLanguageMatching.matchesLanguageCode(subtitle.language, target)
         }

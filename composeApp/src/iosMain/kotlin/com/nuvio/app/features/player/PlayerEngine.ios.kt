@@ -161,6 +161,7 @@ actual fun PlatformPlayerSurface(
                     val trackId = bridge.getSubtitleTrackId(i)
                     val trackLabel = bridge.getSubtitleTrackLabel(i)
                     val trackLanguage = bridge.getSubtitleTrackLang(i)
+                    val trackCodec = bridge.getSubtitleTrackCodec(i).trim().lowercase()
                     SubtitleTrack(
                         index = bridge.getSubtitleTrackIndex(i),
                         id = trackId,
@@ -172,6 +173,7 @@ actual fun PlatformPlayerSurface(
                             language = trackLanguage,
                             trackId = trackId,
                         ),
+                        isSsaAss = trackCodec == "ass" || trackCodec == "ssa",
                     )
                 }
                 Logger.d(TAG) { "getSubtitleTracks: found ${tracks.size} tracks" }

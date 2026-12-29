@@ -2,8 +2,10 @@ package com.nuvio.app.features.player
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PlayerTrackSelectionTest {
 
@@ -339,6 +341,131 @@ class PlayerTrackSelectionTest {
         assertEquals(listOf("french", "english"), visibleSubtitles.map { it.id })
     }
 
+    @Test
+    fun preferAssSelectsAssTrackOverEarlierNonAssTrackForSameLanguage() {
+        val tracks = listOf(
+            subtitleTrack(index = 0, language = "en", isForced = false),
+            subtitleTrack(index = 1, language = "en", isForced = false, isSsaAss = true),
+        )
+
+        assertEquals(
+            1,
+            findPreferredSubtitleTrackIndex(
+                tracks = tracks,
+                targets = listOf("en"),
+                mode = SubtitleAutoSelectionMode.NORMAL_ONLY,
+                preferAssSubtitles = true,
+            ),
+        )
+        assertEquals(
+            0,
+            findPreferredSubtitleTrackIndex(
+                tracks = tracks,
+                targets = listOf("en"),
+                mode = SubtitleAutoSelectionMode.NORMAL_ONLY,
+                preferAssSubtitles = false,
+            ),
+        )
+    }
+
+    @Test
+    fun preferAssDoesNotOutrankLanguagePriority() {
+        val tracks = listOf(
+            subtitleTrack(index = 0, language = "fr", isForced = false, isSsaAss = true),
+            subtitleTrack(index = 1, language = "en", isForced = false),
+        )
+
+        val selectedIndex = findPreferredSubtitleTrackIndex(
+            tracks = tracks,
+            targets = listOf("en", "fr"),
+            mode = SubtitleAutoSelectionMode.NORMAL_ONLY,
+            preferAssSubtitles = true,
+        )
+
+        assertEquals(1, selectedIndex)
+    }
+
+    @Test
+    fun preferAssDoesNotOutrankPortugueseVariant() {
+        val selectedIndex = findPreferredSubtitleTrackIndex(
+            tracks = listOf(
+                subtitleTrack(
+                    index = 0,
+                    language = "pt",
+                    label = "Portuguese (Brazil)",
+                    isForced = false,
+                    isSsaAss = true,
+                ),
+                subtitleTrack(
+                    index = 1,
+                    language = "pt",
+                    label = "Portuguese (Portugal)",
+                    isForced = false,
+                ),
+            ),
+            targets = listOf("pt"),
+            mode = SubtitleAutoSelectionMode.NORMAL_ONLY,
+            preferAssSubtitles = true,
+        )
+
+        assertEquals(1, selectedIndex)
+    }
+
+    @Test
+    fun preferAssSelectsAssForcedTrackOverEarlierNonAssForcedTrack() {
+        val tracks = listOf(
+            subtitleTrack(index = 0, language = "en", isForced = true),
+            subtitleTrack(index = 1, language = "en", isForced = true, isSsaAss = true),
+        )
+
+        assertEquals(
+            1,
+            findPreferredSubtitleTrackIndex(
+                tracks = tracks,
+                targets = listOf("en"),
+                mode = SubtitleAutoSelectionMode.FORCED_ONLY,
+                selectedAudioTrack = audioTrack(language = "en"),
+                preferAssSubtitles = true,
+            ),
+        )
+        assertEquals(
+            0,
+            findPreferredSubtitleTrackIndex(
+                tracks = tracks,
+                targets = listOf("en"),
+                mode = SubtitleAutoSelectionMode.FORCED_ONLY,
+                selectedAudioTrack = audioTrack(language = "en"),
+                preferAssSubtitles = false,
+            ),
+        )
+    }
+
+    @Test
+    fun preferAssAddonMatchWinsOverEarlierNonAssAddon() {
+        val subtitles = listOf(
+            addonSubtitle(id = "english-srt", language = "en", url = "https://example.com/en.srt"),
+            addonSubtitle(id = "english-ass", language = "en", url = "https://example.com/en.ass"),
+        )
+
+        assertEquals(
+            "english-ass",
+            subtitles.firstPreferredAddonMatch(preferAssSubtitles = true) { it.language == "en" }?.id,
+        )
+        assertEquals(
+            "english-srt",
+            subtitles.firstPreferredAddonMatch(preferAssSubtitles = false) { it.language == "en" }?.id,
+        )
+    }
+
+    @Test
+    fun ssaAssUrlDetectionUsesPathExtensionOnly() {
+        assertTrue("https://example.com/subs/en.ass".isSsaAssSubtitleUrl())
+        assertTrue("https://example.com/subs/en.SSA?token=1".isSsaAssSubtitleUrl())
+        assertTrue("https://example.com/subs/en.ass#cue".isSsaAssSubtitleUrl())
+        assertFalse("https://example.com/subs/en.srt".isSsaAssSubtitleUrl())
+        assertFalse("https://example.com/class".isSsaAssSubtitleUrl())
+    }
+
     private fun audioTrack(language: String?) = AudioTrack(
         index = 0,
         id = "audio-0",
@@ -352,23 +479,27 @@ class PlayerTrackSelectionTest {
         language: String?,
         label: String = "Track $index",
         isForced: Boolean,
+        isSsaAss: Boolean = false,
     ) = SubtitleTrack(
         index = index,
         id = "track-$index",
         label = label,
         language = language,
         isForced = isForced,
+        isSsaAss = isSsaAss,
     )
 
     private fun addonSubtitle(
         id: String,
         language: String,
         url: String = "https://example.com/$id.srt",
+        isSsaAss: Boolean = url.isSsaAssSubtitleUrl(),
     ) = AddonSubtitle(
         id = id,
         url = url,
         language = language,
         display = id,
         addonName = "Addon",
+        isSsaAss = isSsaAss,
     )
 }

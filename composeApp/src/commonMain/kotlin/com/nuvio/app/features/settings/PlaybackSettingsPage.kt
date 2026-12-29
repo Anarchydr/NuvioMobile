@@ -610,6 +610,19 @@ private fun PlaybackSettingsSection(
                         )
                     },
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = stringResource(Res.string.settings_playback_subtitle_prefer_ass),
+                    description = stringResource(Res.string.settings_playback_subtitle_prefer_ass_description),
+                    checked = autoPlayPlayerSettings.subtitleStyle.preferAssSubtitles,
+                    enabled = otherSubtitleOptionsEnabled,
+                    isTablet = isTablet,
+                    onCheckedChange = { enabled ->
+                        PlayerSettingsRepository.setSubtitleStyle(
+                            autoPlayPlayerSettings.subtitleStyle.copy(preferAssSubtitles = enabled),
+                        )
+                    },
+                )
             }
         }
 

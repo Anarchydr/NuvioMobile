@@ -23,6 +23,7 @@ data class SubtitleTrack(
     val language: String? = null,
     val isSelected: Boolean = false,
     val isForced: Boolean = false,
+    val isSsaAss: Boolean = false,
 )
 
 data class AddonSubtitle(
@@ -32,7 +33,14 @@ data class AddonSubtitle(
     val display: String,
     val addonName: String? = null,
     val isSelected: Boolean = false,
+    val isSsaAss: Boolean = false,
 )
+
+/** True when [url]'s path ends in `.ass` or `.ssa` (query/fragment ignored). */
+internal fun String.isSsaAssSubtitleUrl(): Boolean {
+    val path = substringBefore('#').substringBefore('?').trimEnd('/').lowercase()
+    return path.endsWith(".ass") || path.endsWith(".ssa")
+}
 
 const val SUBTITLE_DELAY_MIN_MS = -60_000
 const val SUBTITLE_DELAY_MAX_MS = 60_000
@@ -54,6 +62,7 @@ data class SubtitleStyleState(
     val stripSdh: Boolean = false,
     val useForcedSubtitles: Boolean = false,
     val showOnlyPreferredLanguages: Boolean = false,
+    val preferAssSubtitles: Boolean = false,
 ) {
     companion object {
         val DEFAULT = SubtitleStyleState()

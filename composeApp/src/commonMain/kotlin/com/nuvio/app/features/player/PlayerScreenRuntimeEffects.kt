@@ -210,6 +210,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         playerSettingsUiState.preferredSubtitleLanguage,
         playerSettingsUiState.secondaryPreferredSubtitleLanguage.orEmpty(),
         subtitleStyle.useForcedSubtitles,
+        subtitleStyle.preferAssSubtitles,
     ).joinToString("|")
     var lastSubtitlePreferenceKey by remember { mutableStateOf<String?>(null) }
 

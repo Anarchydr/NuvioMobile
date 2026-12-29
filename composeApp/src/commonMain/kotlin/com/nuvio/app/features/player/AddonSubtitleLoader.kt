@@ -86,6 +86,7 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
                 request.addonName,
             ),
             addonName = request.addonName,
+            isSsaAss = url.isSsaAssSubtitleUrl(),
         )
     }
 }
